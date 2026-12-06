@@ -120,7 +120,7 @@ function loginView() {
     eye.textContent = show ? "🙈 숨기기" : "👁 보기"; pw.focus();
   };
   document.getElementById("go").onclick = go;
-  pw.onkeydown = (e) => e.key === "Enter" && go();
+  pw.onkeydown = (e) => { if (e.key === "Enter") go(); };
 }
 
 function otpView(factorId) {
@@ -134,7 +134,7 @@ function otpView(factorId) {
     boot();
   };
   document.getElementById("go").onclick = go;
-  code.onkeydown = (e) => e.key === "Enter" && go();
+  code.onkeydown = (e) => { if (e.key === "Enter") go(); };
   code.focus();
 }
 
