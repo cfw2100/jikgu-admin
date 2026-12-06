@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>직구하라 관리자</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f2a5a">
+<link rel="icon" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="직구하라 관리">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <script src="config.js"></script>
 <style>
   :root { --ink:#1b2340; --sub:#6b7280; --line:#e5e7eb; --bg:#f6f7fb; --navy:#1f2a5a; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; }
@@ -37,11 +45,29 @@
   #msg { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#111827; color:#fff; padding:10px 18px; border-radius:8px; display:none; z-index:9; }
   .center { max-width:380px; margin:60px auto; }
   .center label { margin-bottom:10px; }
+  .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  header { padding-top: max(14px, env(safe-area-inset-top)); }
+  #install { background:#14b8a6; border-color:#14b8a6; color:#fff; }
+  #iosHint { background:#ecfeff; border:1px solid #a5f3fc; border-radius:10px; padding:10px 14px; margin-bottom:14px; font-size:14px; }
+  @media (max-width: 700px) {
+    main { padding:12px; }
+    header { padding-left:14px; padding-right:14px; gap:8px; }
+    #who { display:none; }
+    .card { padding:12px; }
+    .row > label, .row > input { flex:1 1 140px; }
+    .row > label input, .row > label select { width:100% !important; }
+    #q { width:100% !important; }
+    .hide-m { display:none; }
+    th, td { padding:8px 6px; font-size:14px; }
+    .tabs { overflow-x:auto; }
+    .tabs button { white-space:nowrap; }
+    input, select, textarea { font-size:16px; }   /* 아이폰 확대 방지 */
+  }
 </style>
 </head>
 <body>
-<header><h1>직구하라 관리자</h1><span id="who" class="muted" style="color:#cbd5e1"></span><button id="logout" hidden>로그아웃</button></header>
-<main id="app"></main>
+<header><h1>직구하라 관리자</h1><button id="install" hidden>📲 앱 설치</button><span id="who" class="muted" style="color:#cbd5e1"></span><button id="logout" hidden>로그아웃</button></header>
+<main><div id="iosHint" hidden>📲 아이폰에서 앱으로 쓰려면: 아래 <b>공유 버튼(□↑)</b> → <b>홈 화면에 추가</b> <button id="iosX" style="float:right;padding:0 8px">✕</button></div><div id="app"></div></main>
 <div id="msg"></div>
 
 <script type="module">
@@ -172,8 +198,8 @@ function licView(body) {
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <h2 style="margin:0">고객 ${rows.length}명 · 사용 중 ${active}</h2>
       <input id="q" placeholder="상호·연락처·키 검색" style="width:260px"></div>
-    <table><thead><tr><th>상호</th><th>연락처</th><th>요금제</th><th>상태</th><th>만료일</th><th>마지막 접속</th><th>버전</th><th>키</th></tr></thead>
-    <tbody id="tb"></tbody></table></div><div id="detail"></div>`;
+    <div class="scroll"><table><thead><tr><th>상호</th><th class="hide-m">연락처</th><th class="hide-m">요금제</th><th>상태</th><th>만료일</th><th class="hide-m">마지막 접속</th><th class="hide-m">버전</th><th class="hide-m">키</th></tr></thead>
+    <tbody id="tb"></tbody></table></div></div><div id="detail"></div>`;
   const draw = () => {
     const q = (document.getElementById("q").value || "").trim().toLowerCase();
     const list = rows.filter((l) => !q || [l.customers?.name, l.customers?.phone, l.key, l.customers?.memo].join(" ").toLowerCase().includes(q));
@@ -182,11 +208,11 @@ function licView(body) {
       const last = (l.devices || []).map((d) => d.last_seen).sort().pop();
       const ver = (l.devices || []).map((d) => d.app_version).filter(Boolean).join(", ");
       return `<tr class="pick ${l.id === selId ? "sel" : ""}" data-id="${l.id}">
-        <td><b>${esc(l.customers?.name)}</b></td><td>${esc(l.customers?.phone)}</td><td>${esc(l.plan)}</td>
-        <td><span class="tag ${cls}">${st}</span></td><td>${ymd(l.expires_at)}</td><td>${ago(last)}</td>
-        <td>${esc(ver) || "-"}</td><td class="mono">${esc(l.key)}</td></tr>`;
+        <td><b>${esc(l.customers?.name)}</b></td><td class="hide-m">${esc(l.customers?.phone)}</td><td class="hide-m">${esc(l.plan)}</td>
+        <td><span class="tag ${cls}">${st}</span></td><td>${ymd(l.expires_at)}</td><td class="hide-m">${ago(last)}</td>
+        <td class="hide-m">${esc(ver) || "-"}</td><td class="mono hide-m">${esc(l.key)}</td></tr>`;
     }).join("") || `<tr><td colspan="8" class="muted">아직 고객이 없어요. [+ 새 고객]에서 등록하세요.</td></tr>`;
-    document.querySelectorAll("#tb tr.pick").forEach((tr) => tr.onclick = () => { selId = tr.dataset.id; draw(); detail(); });
+    document.querySelectorAll("#tb tr.pick").forEach((tr) => tr.onclick = () => { selId = tr.dataset.id; draw(); detail().then(() => innerWidth < 700 && document.getElementById("detail").scrollIntoView({ behavior: "smooth" })); });
   };
   document.getElementById("q").oninput = draw;
   draw();
@@ -341,6 +367,19 @@ async function noticeView(body) {
     const { error } = await sb.from("app_config").upsert([{ key: "latest_version", value: v_l.value.trim() }, { key: "min_version", value: v_m.value.trim() }]);
     toast(error ? "실패: " + error.message : "저장했어요.");
   };
+}
+
+// ───────────────────────────── 앱 설치 (휴대폰·PC)
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+let deferred = null;
+const $inst = document.getElementById("install");
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; $inst.hidden = false; });
+$inst.onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $inst.hidden = true; };
+addEventListener("appinstalled", () => { $inst.hidden = true; toast("앱으로 설치됐어요!"); });
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone && !localStorage.getItem("iosHintOff")) {
+  document.getElementById("iosHint").hidden = false;
+  document.getElementById("iosX").onclick = () => { localStorage.setItem("iosHintOff", "1"); document.getElementById("iosHint").hidden = true; };
 }
 
 boot();
