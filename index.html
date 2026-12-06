@@ -107,12 +107,17 @@ document.getElementById("logout").onclick = async () => { await sb.auth.signOut(
 function loginView() {
   $app.innerHTML = `<div class="card center"><h2>로그인</h2>
     <label>이메일<input id="em" type="email" autocomplete="username"></label>
-    <label>비밀번호<input id="pw" type="password" autocomplete="current-password"></label>
+    <label>비밀번호<span style="display:flex;gap:6px"><input id="pw" type="password" autocomplete="current-password" style="flex:1"><button type="button" id="eye" title="비밀번호 보기">👁 보기</button></span></label>
+    <p class="muted" style="margin:0 0 10px">비밀번호가 안 쳐지면 [👁 보기]를 누르고 치거나, 메모장에서 복사해 붙여 넣으세요 (Ctrl+V).</p>
     <button class="pri" id="go" style="width:100%">로그인</button></div>`;
   const go = async () => {
     const { error } = await sb.auth.signInWithPassword({ email: em.value.trim(), password: pw.value });
     if (error) return toast("로그인 실패: 이메일·비밀번호를 확인해 주세요.");
     boot();
+  };
+  document.getElementById("eye").onclick = () => {
+    const show = pw.type === "password"; pw.type = show ? "text" : "password";
+    eye.textContent = show ? "🙈 숨기기" : "👁 보기"; pw.focus();
   };
   document.getElementById("go").onclick = go;
   pw.onkeydown = (e) => e.key === "Enter" && go();
