@@ -237,7 +237,8 @@ async function detail() {
       <button data-a="30">+30일</button><button data-a="365">+1년</button>
       <label>날짜 지정<input type="date" id="dt" value="${new Date(l.expires_at).toISOString().slice(0,10)}"></label><button data-a="date">날짜 저장</button>
       ${l.status === "active" ? `<button class="danger" data-a="stop">정지</button>` : `<button data-a="resume">재개</button>`}
-      <button data-a="reset">PC 초기화 (기기 변경)</button><button data-a="guide">안내문 복사</button></div>
+      <button data-a="reset">PC 초기화 (기기 변경)</button><button data-a="guide">안내문 복사</button>
+      <button class="danger" data-a="del" style="margin-left:auto">🗑 고객 삭제</button></div>
     <div class="row" style="margin-bottom:14px">
       <label>상호<input id="e_name" value="${esc(c.name)}"></label>
       <label>연락처<input id="e_phone" value="${esc(c.phone)}"></label>
@@ -274,6 +275,16 @@ async function act(l, a) {
     const { error } = await sb.from("devices").delete().eq("license_id", l.id);
     if (error) return toast("실패: " + error.message);
     await logEv(l.id, "PC 초기화"); toast("PC를 초기화했어요."); await load(); return licView(document.getElementById("body"));
+  } else if (a === "del") {
+    const name = l.customers?.name || "";
+    const typed = prompt(`⚠ ${name} 고객을 완전히 삭제해요.\n이용권·등록된 PC·기록이 모두 지워지고 되돌릴 수 없어요.\n고객 프로그램은 다음 확인 때 잠겨요.\n\n삭제하려면 고객 이름(상호)을 똑같이 입력하세요:`);
+    if (typed === null) return;
+    if (typed.trim() !== name.trim()) return toast("이름이 달라서 삭제하지 않았어요.");
+    const { error } = await sb.from("customers").delete().eq("id", l.customer_id);
+    if (error) return toast("실패: " + error.message);
+    await sb.from("events").insert({ license_id: null, kind: "admin", detail: `고객 삭제: ${name} (${l.key})` });
+    selId = null; toast(`${name} 고객을 삭제했어요.`);
+    await load(); return licView(document.getElementById("body"));
   } else if (a === "guide") {
     await navigator.clipboard.writeText(guideText(l.customers?.name, l.key, l.expires_at));
     return toast("안내문을 복사했어요. 문자·메일에 붙여 넣으세요.");
