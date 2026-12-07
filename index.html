@@ -213,7 +213,7 @@ function licView(body) {
       const last = (l.devices || []).map((d) => d.last_seen).sort().pop();
       const ver = (l.devices || []).map((d) => d.app_version).filter(Boolean).join(", ");
       return `<tr class="pick ${l.id === selId ? "sel" : ""}" data-id="${l.id}">
-        <td><b>${esc(l.customers?.name)}</b></td><td class="hide-m">${esc(l.customers?.phone)}</td><td class="hide-m">${esc(l.plan)}</td>
+        <td><b>${esc(l.customers?.name)}</b></td><td class="hide-m">${esc(l.customers?.phone)}</td><td class="hide-m">${l.plan === "trial" ? "🎁 체험" : esc(l.plan)}</td>
         <td><span class="tag ${cls}">${st}</span></td><td>${ymd(l.expires_at)}</td><td class="hide-m">${ago(last)}</td>
         <td class="hide-m">${esc(ver) || "-"}</td><td class="mono hide-m">${esc(l.key)}</td></tr>`;
     }).join("") || `<tr><td colspan="8" class="muted">아직 고객이 없어요. [+ 새 고객]에서 등록하세요.</td></tr>`;
@@ -238,6 +238,7 @@ async function detail() {
       <label>날짜 지정<input type="date" id="dt" value="${new Date(l.expires_at).toISOString().slice(0,10)}"></label><button data-a="date">날짜 저장</button>
       ${l.status === "active" ? `<button class="danger" data-a="stop">정지</button>` : `<button data-a="resume">재개</button>`}
       <button data-a="reset">PC 초기화 (기기 변경)</button><button data-a="guide">안내문 복사</button>
+      ${l.plan === "trial" ? `<button class="pri" data-a="full">🎁→✅ 정식 전환 (+30일)</button>` : ""}
       <button class="danger" data-a="del" style="margin-left:auto">🗑 고객 삭제</button></div>
     <div class="row" style="margin-bottom:14px">
       <label>상호<input id="e_name" value="${esc(c.name)}"></label>
@@ -256,10 +257,15 @@ async function detail() {
     </div></div>`;
   box.querySelectorAll("button[data-a]").forEach((b) => b.onclick = () => act(l, b.dataset.a));
 }
-const evName = (k) => ({ activate: "새 PC 등록", swap: "고객이 PC 바꿈", denied: "거절", admin: "관리자" }[k] || k);
+const evName = (k) => ({ activate: "새 PC 등록", swap: "고객이 PC 바꿈", denied: "거절", admin: "관리자", trial: "체험 시작" }[k] || k);
 
 async function act(l, a) {
   let upd = null, note = "";
+  if (a === "full") {       // 체험 → 정식: 요금제 basic, 체험 표시 지움, 오늘부터 30일. 고객 PC는 다음 확인(또는 [다시 확인]) 때 풀림
+    if (!confirm(`${l.customers?.name || ""} 고객을 정식(basic)으로 바꾸고 오늘부터 30일을 줄까요?`)) return;
+    upd = { plan: "basic", features: {}, expires_at: new Date(Date.now() + 30 * day).toISOString() };
+    note = "체험 → 정식 전환 (+30일)";
+  }
   if (a === "30" || a === "365") {
     const base = Math.max(Date.now(), new Date(l.expires_at).getTime());
     upd = { expires_at: new Date(base + Number(a) * day).toISOString() }; note = `+${a}일`;
