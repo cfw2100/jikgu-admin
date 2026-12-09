@@ -1,5 +1,5 @@
 // 직구하라 관리자 앱: 화면 파일만 보관 (인터넷 먼저, 끊기면 보관본). 고객·이용권 자료(Supabase)는 절대 보관하지 않음.
-const CACHE = "jikgu-admin-v5";
+const CACHE = "jikgu-admin-v8";
 const SHELL = ["./", "index.html", "config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {

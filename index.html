@@ -182,11 +182,12 @@ async function load() {
 
 async function mainView() {
   $app.innerHTML = `<div class="tabs">
-      <button data-t="lic">고객·이용권</button><button data-t="new">+ 새 고객</button><button data-t="notice">공지·버전</button></div>
+      <button data-t="lic">고객·이용권</button><button data-t="new">+ 새 고객</button><button data-t="notice">공지·버전</button><button data-t="ugg">🐑 어그 앱<span id="uggBadge"></span></button></div>
     <div id="body"></div>`;
   $app.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => { tab = b.dataset.t; render(); });
   await load();
   render();
+  uggBadge();
 }
 
 function render() {
@@ -195,6 +196,7 @@ function render() {
   if (tab === "lic") return licView(body);
   if (tab === "new") return newView(body);
   if (tab === "notice") return noticeView(body);
+  if (tab === "ugg") return uggView(body);
 }
 
 function licView(body) {
@@ -389,6 +391,335 @@ async function noticeView(body) {
     const { error } = await sb.from("app_config").upsert([{ key: "latest_version", value: v_l.value.trim() }, { key: "min_version", value: v_m.value.trim() }]);
     toast(error ? "실패: " + error.message : "저장했어요.");
   };
+}
+
+// ───────────────────────────── 🐑 어그 재고알림 앱 (무료 분양: 가입 신청 → 승인·사용 기한, 공지·알림) — 2026-12-09
+const UGG_APP_URL = "https://cfw2100.github.io/ugg-app/";
+let uggSub = "users", uggRows = [], uggSel = null;
+const BRANDS = { ozwear: "오즈웨어", everugg: "에버어그" };
+const NKIND = { urgent: "🚨 긴급", event: "🎉 이벤트", info: "📢 공지" };
+
+async function uggBadge() {
+  const { count } = await sb.from("ugg_users").select("id", { count: "exact", head: true }).eq("status", "pending");
+  const b = document.getElementById("uggBadge");
+  if (b) b.innerHTML = count ? ` <span class="tag t-warn">신청 ${count}</span>` : "";
+}
+function uState(u) {
+  if (u.status === "pending") return ["승인 대기", "t-warn"];
+  if (u.status === "suspended") return ["정지", "t-bad"];
+  if (!u.expires_at) return ["사용 중 (기한 없음)", "t-ok"];
+  const left = (new Date(u.expires_at) - Date.now()) / day;
+  if (left < 0) return ["기한 끝남", "t-bad"];
+  return [`${Math.ceil(left)}일 남음`, left <= 7 ? "t-warn" : "t-ok"];
+}
+async function uggLoad() {
+  const { data, error } = await sb.from("ugg_users").select("*, app_sessions(id,label,last_seen,created_at), ugg_watches(id), push_subs(id)").order("created_at", { ascending: false });
+  if (error) { toast("불러오기 실패: " + error.message); uggRows = []; return; }
+  uggRows = data.sort((a, b) => (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1));
+}
+
+async function uggView(body) {
+  body.innerHTML = `<div class="tabs" style="margin-bottom:10px"><button data-u="users">👥 사용자</button><button data-u="notice">📣 공지·알림</button><button data-u="price">💲 등급 단가·환율</button>
+    <a href="${UGG_APP_URL}" target="_blank" style="margin-left:auto;align-self:center" class="muted">앱 열기 ↗</a></div><div id="ub"></div>`;
+  body.querySelectorAll("[data-u]").forEach((b) => { b.classList.toggle("on", b.dataset.u === uggSub); b.onclick = () => { uggSub = b.dataset.u; uggView(body); }; });
+  const ub = document.getElementById("ub");
+  if (uggSub === "notice") return uggNotice(ub);
+  if (uggSub === "price") return uggPrice(ub);
+  await uggLoad();
+  uggUsers(ub);
+}
+
+function uggUsers(ub) {
+  const pend = uggRows.filter((u) => u.status === "pending").length, act = uggRows.filter((u) => uState(u)[1] !== "t-bad" && u.status === "active").length;
+  ub.innerHTML = `<div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">앱 사용자 ${uggRows.length}명 · 사용 중 ${act} · 승인 대기 ${pend}</h2>
+      <input id="uq" placeholder="이름·연락처·아이디 검색" style="width:240px"></div>
+    <p class="muted" style="margin-top:-4px">사용자가 앱에서 <b>가입 신청</b>을 하면 여기 '승인 대기'로 나와요. 눌러서 사용 기한을 고르고 승인하세요.</p>
+    <div class="scroll"><table><thead><tr><th>이름(상호)</th><th>아이디</th><th class="hide-m">연락처</th><th>등급</th><th>상태</th><th>기한</th><th class="hide-m">기기</th><th class="hide-m">알림</th><th class="hide-m">신청일</th></tr></thead><tbody id="utb"></tbody></table></div></div>
+    <div id="ud"></div>`;
+  const draw = () => {
+    const q = (document.getElementById("uq").value || "").trim().toLowerCase();
+    const list = uggRows.filter((u) => !q || [u.name, u.owner, u.phone, u.address, u.login_id, u.memo].join(" ").toLowerCase().includes(q));
+    document.getElementById("utb").innerHTML = list.map((u) => { const [st, cls] = uState(u);
+      return `<tr class="pick ${u.id === uggSel ? "sel" : ""}" data-id="${u.id}"><td><b>${esc(u.name)}</b>${u.owner ? ` <span class="muted">${esc(u.owner)}</span>` : ""}</td><td class="mono">${esc(u.login_id)}</td>
+        <td class="hide-m">${esc(u.phone)}</td><td>${u.grade ? `<span class="tag">${esc(u.grade)}</span>` : `<span class="muted">-</span>`}</td><td><span class="tag ${cls}">${st}</span></td><td>${u.expires_at ? ymd(u.expires_at) : "-"}</td>
+        <td class="hide-m">${(u.app_sessions || []).length}/${u.max_devices}</td><td class="hide-m">${(u.ugg_watches || []).length}</td><td class="hide-m">${ymd(u.created_at)}</td></tr>`; }).join("")
+      || `<tr><td colspan="9" class="muted">아직 사용자가 없어요. 앱 주소를 알려 주면 앱에서 가입 신청을 해요.</td></tr>`;
+    document.querySelectorAll("#utb tr.pick").forEach((tr) => tr.onclick = () => { uggSel = tr.dataset.id; draw(); uggDetail(); if (innerWidth < 700) document.getElementById("ud").scrollIntoView({ behavior: "smooth" }); });
+  };
+  document.getElementById("uq").oninput = draw;
+  draw();
+  if (uggSel) uggDetail();
+}
+
+function uggDetail() {
+  const u = uggRows.find((r) => r.id === uggSel), box = document.getElementById("ud");
+  if (!u) { box.innerHTML = ""; return; }
+  const [st, cls] = uState(u);
+  const exp = u.expires_at ? new Date(u.expires_at).toISOString().slice(0, 10) : "";
+  box.innerHTML = `<div class="card"><h2>${esc(u.name)} <span class="tag ${cls}">${st}</span> <span class="mono muted">${esc(u.login_id)}</span></h2>
+    <p style="margin:6px 0">대표 <b>${esc(u.owner) || "-"}</b> · 휴대폰 <b>${esc(u.phone) || "-"}</b><br>주소 ${esc(u.address) || "-"}</p>
+    ${u.memo ? `<p class="muted">남긴 말·메모: ${esc(u.memo)}</p>` : ""}
+    <div class="row" style="margin-bottom:12px"><b style="align-self:center">${u.status === "pending" ? "✅ 승인 (사용 기한)" : "📅 사용 기한"}</b>
+      <button data-x="30">30일</button><button data-x="90">90일</button><button data-x="365">1년</button><button data-x="none">기한 없음</button>
+      <label>날짜 지정<input type="date" id="u_dt" value="${exp}"></label><button data-x="date">이 날짜까지</button></div>
+    <div class="row" style="margin-bottom:12px"><b style="align-self:center">💲 회원 등급</b>
+      ${Object.entries(GRADE_TXT).map(([g, t]) => `<button data-x="g:${g}" class="${(u.grade || "") === g ? "pri" : ""}">${t}</button>`).join("")}</div>
+    <div class="row" style="margin-bottom:12px">
+      ${u.status === "active" ? `<button class="danger" data-x="stop">정지</button>` : u.status === "suspended" ? `<button data-x="resume">다시 사용</button>` : `<button class="danger" data-x="reject">신청 거절(삭제)</button>`}
+      <button data-x="devreset">기기 초기화 (${(u.app_sessions || []).length}대)</button><button data-x="pwreset">비밀번호 초기화</button><button data-x="guide">안내문 복사</button>
+      <button class="danger" data-x="del" style="margin-left:auto">🗑 사용자 삭제</button></div>
+    <div class="row" style="margin-bottom:12px">
+      <label>업체(사업자)명<input id="u_name" value="${esc(u.name)}"></label><label>대표명<input id="u_owner" value="${esc(u.owner)}"></label><label>휴대번호<input id="u_phone" value="${esc(u.phone)}"></label>
+      <label style="flex:1;min-width:240px">주소<input id="u_addr" value="${esc(u.address)}"></label>
+      <label>기기 대수<input id="u_dev" type="number" min="1" max="10" value="${u.max_devices}" style="width:80px"></label>
+      <label>볼 수 있는 본사<span>${Object.entries(BRANDS).map(([k, v]) => `<label style="display:inline-flex;flex-direction:row;gap:4px;margin-right:10px;color:var(--ink)"><input type="checkbox" class="u_br" value="${k}" ${(u.brands || []).includes(k) ? "checked" : ""}>${v}</label>`).join("")}</span></label>
+      <label style="flex:1;min-width:200px">메모<input id="u_memo" value="${esc(u.memo)}"></label><button class="pri" data-x="save">정보 저장</button></div>
+    <b>기기</b><table><tbody>${(u.app_sessions || []).map((d) => `<tr><td>${esc(d.label) || "기기"}</td><td class="muted">로그인 ${ymd(d.created_at)}</td><td class="muted">마지막 ${ago(d.last_seen)}</td></tr>`).join("") || `<tr><td class="muted">로그인한 기기 없음</td></tr>`}</tbody></table>
+    <p class="muted">알림 ${(u.ugg_watches || []).length}개 걸려 있음 · 알림 받는 기기 ${(u.push_subs || []).length}대</p></div>`;
+  box.querySelectorAll("button[data-x]").forEach((b) => b.onclick = () => uggAct(u, b.dataset.x));
+}
+
+function uggGuide(u) {
+  return `[어그 재고알림] ${u.name}님, 사용 승인됐어요.
+
+앱 주소: ${UGG_APP_URL}
+아이디: ${u.login_id}
+사용 기한: ${u.expires_at ? ymd(u.expires_at) + "까지" : "기한 없음"}
+
+1) 위 주소를 휴대폰(크롬·사파리)이나 PC에서 열고 로그인
+2) 홈 화면에 추가(설치)하면 앱처럼 써요 — 아이폰은 공유 버튼 → 홈 화면에 추가
+3) ⚙️ 설정 → '알림 받기 켜기' 를 누르면 입고·긴급 안내 알림이 울려요`;
+}
+
+// ───────── 💲 회원 등급 단가 (잭 2026-12-09): 원가 = 엑셀 'GST' 칸(GST 포함), 공급가 = 엑셀 '도매가' 칸
+// A1·A2 = GST 포함 원가×(1+마진) AUD / K1 = 도매가(AUD)×구간 환율, 천원 단위 반올림 (원화 도매가만 있으면 그 값)
+const GRADE_TXT = { "": "없음 (단가 안 보임)", A1: "A1 (GST포함 원가+5%, AUD)", A2: "A2 (GST포함 원가+10%, AUD)", K1: "K1 (도매가×구간환율, 원화)" };
+const PBRANDS = { ozwear: "오즈웨어", everugg: "에버어그", ozlana: "오즈라나" };
+let uggCfg = { fx: {}, fx_bands: [], price: { A1: 5, A2: 10 } }, uggPrices = [];
+function uApply(rate, bands) { for (const [f, t, a] of bands || []) if (rate >= f && rate < t) return a; return Math.ceil((rate + 40) / 10) * 10; }
+function uCalc(grade, cost, whole, krw) {
+  const c = uggCfg.price, rate = Number(uggCfg.fx.rate) || 0;
+  if (grade === "A1" || grade === "A2") return cost ? "AUD $" + (Math.round(cost * (1 + c[grade] / 100) * 100) / 100).toFixed(2) : "문의";
+  if (!whole && krw) return (Math.round(krw / 1000) * 1000).toLocaleString("ko-KR") + "원";
+  const base = whole; if (!base || !rate) return "문의";
+  return (Math.round(base * uApply(rate, uggCfg.fx_bands) / 1000) * 1000).toLocaleString("ko-KR") + "원";
+}
+async function uggCfgLoad() {
+  const [{ data: cf, error }, { data: pr }] = await Promise.all([sb.from("ugg_config").select("*"), sb.from("ugg_prices").select("*").order("brand").order("style").range(0, 9999)]);
+  if (error) toast("불러오기 실패: " + error.message);
+  for (const r of cf || []) uggCfg[r.key] = r.value;
+  uggCfg.price = { A1: 5, A2: 10, ...(uggCfg.price || {}) };
+  uggPrices = pr || [];
+}
+async function uggCfgSave(key, value) {
+  const { error } = await sb.from("ugg_config").upsert({ key, value, updated_at: new Date().toISOString() });
+  if (error) { toast("저장 실패: " + error.message); return false; }
+  uggCfg[key] = value; return true;
+}
+async function uggPrice(ub) {
+  ub.innerHTML = `<div class="card muted">불러오는 중…</div>`;
+  await uggCfgLoad();
+  const fx = uggCfg.fx || {}, rate = Number(fx.rate) || 0;
+  const bandRows = (uggCfg.fx_bands || []).map(([f, t, a]) => `<tr><td><input type="number" class="bf" value="${f}" style="width:90px">원 이상</td><td><input type="number" class="bt" value="${t}" style="width:90px">원 미만</td><td>→ <input type="number" class="ba" value="${a}" style="width:90px">원으로 계산</td><td><button class="danger bdel">빼기</button></td></tr>`).join("");
+  ub.innerHTML = `<div class="card"><h2>💱 환율 (AUD → 원)</h2>
+      <p style="font-size:18px;margin:4px 0">지금 환율 <b>${rate ? rate.toFixed(2) + "원" : "아직 없음"}</b> ${rate ? `→ K1 계산 환율 <b style="color:var(--navy)">${uApply(rate, uggCfg.fx_bands)}원</b>` : ""}</p>
+      <p class="muted">${fx.manual ? "✋ 관리자가 직접 넣은 환율로 고정돼 있어요." : "🔄 자동: 앱에서 재고를 조회할 때 12시간마다 인터넷 기준환율(open.er-api.com)을 새로 받아요."} ${fx.at ? "· 마지막 " + new Date(fx.at).toLocaleString("ko-KR") : ""}</p>
+      <div class="row"><button data-p="net">🌐 지금 인터넷 환율 받기 (자동)</button>
+        <label>직접 넣기<input id="fx_in" type="number" step="0.01" placeholder="예) 869.35" style="width:120px"></label><button data-p="manual">이 환율로 고정</button></div></div>
+    <div class="card"><h2>📊 K1 구간 환율표</h2>
+      <p class="muted">실제 환율이 어느 구간에 들어가면 그 '계산 환율'로 도매가를 만들어요. 예) 환율 869.35 → 860~880 구간 → 910원 × AUD 45 = 40,950 → <b>41,000원</b> (천원 단위 반올림). 표에 없는 환율은 '환율+40원'(10원 단위 올림)으로 계산해요.</p>
+      <table><tbody id="bands">${bandRows}</tbody></table>
+      <div class="row" style="margin-top:8px"><button data-p="badd">+ 구간 추가</button><button class="pri" data-p="bsave">구간표 저장</button></div></div>
+    <div class="card"><h2>🏷 등급 계산 (A1·A2)</h2>
+      <div class="row"><label>A1 마진 %<input id="pg_a1" type="number" value="${uggCfg.price.A1}" style="width:80px"></label>
+        <label>A2 마진 %<input id="pg_a2" type="number" value="${uggCfg.price.A2}" style="width:80px"></label><button class="pri" data-p="psave">저장</button></div>
+      <p class="muted">A1·A2 = <b>GST 포함 원가</b>(엑셀 'GST' 칸) × (1+마진), 호주달러 소수 둘째 자리. 예) GST 46.2 → A1 $48.51 · A2 $50.82</p>
+      <div class="row"><label>계산해 보기: GST포함 원가<input id="calc_c" type="number" step="0.01" value="46.2" style="width:100px"></label><label>도매가(AUD)<input id="calc_w" type="number" step="0.01" value="45" style="width:100px"></label><span id="calc_o" style="align-self:center"></span></div></div>
+    <div class="card"><h2>📦 브랜드별 단가표 (${uggPrices.length}개)</h2>
+      <p class="muted">원가는 <b>앱에 절대 보내지 않아요</b>. 앱에는 그 사용자 등급으로 계산한 단가(빨강)와 소비자가(한국 최저가)·무게·굽·소재만 보여요. 단가표에 없는 품번은 '단가 문의'로 나와요.</p>
+      <details open style="margin-bottom:10px"><summary><b>📂 단가표 파일 올리기</b> (공급처 엑셀 → 프로그램이 만든 파일)</summary>
+        <p class="muted">PC에서 <code>tools/ugg_price_export.py</code> 로 만든 <b>output 폴더의 어그앱_단가표_날짜.tsv</b> 를 고르면 한 번에 저장돼요. 같은 품번은 새 값으로 바뀌어요.</p>
+        <input type="file" id="pfile" accept=".tsv,.txt,.csv"> <button class="pri" data-p="file">파일 저장</button>
+        <p class="muted" style="margin-top:10px">또는 엑셀에서 칸을 복사해 붙여 넣기: <b>본사 · 품번 · 이름 · GST포함원가 · 도매가AUD · 도매가원화 · 한국최저가 · 무게 · 굽 · 소재 · 사이즈</b> (본사 = 오즈웨어·에버어그·오즈라나, 뒤쪽 칸은 비워도 돼요)</p>
+        <textarea id="paste" rows="4" style="width:100%" placeholder="오즈웨어	OB1024	UGG ALPINE SLIPPER	46.2	55		97000	1.3KG	4CM"></textarea>
+        <button class="pri" data-p="paste">붙여 넣은 것 저장</button></details>
+      <div class="row" style="margin-bottom:8px"><input id="pq" placeholder="품번·이름 검색" style="width:220px"><span class="muted" style="align-self:center">값을 고치면 바로 저장돼요.</span></div>
+      <div class="scroll"><table><thead><tr><th>본사</th><th>품번</th><th class="hide-m">이름</th><th>GST포함 원가</th><th>도매가 AUD</th><th>도매가 원화</th><th>소비자가</th><th>A1</th><th>A2</th><th>K1</th><th></th></tr></thead><tbody id="ptb"></tbody></table></div></div>`;
+  const calc = () => { const c = +calc_c.value || 0, w = +calc_w.value || 0; calc_o.innerHTML = `A1 <b>${uCalc("A1", c, w)}</b> · A2 <b>${uCalc("A2", c, w)}</b> · K1 <b>${uCalc("K1", c, w)}</b>`; };
+  calc_c.oninput = calc_w.oninput = calc; calc();
+  const draw = () => {
+    const q = (pq.value || "").trim().toLowerCase();
+    const all = uggPrices.filter((p) => !q || (p.style + " " + p.name + " " + (PBRANDS[p.brand] || "")).toLowerCase().includes(q));
+    const list = all.slice(0, 200);
+    ptb.innerHTML = list.map((p) => `<tr data-b="${p.brand}" data-s="${esc(p.style)}"><td>${PBRANDS[p.brand] || p.brand}</td><td class="mono">${esc(p.style)}</td><td class="hide-m">${esc(p.name)}</td>
+      <td><input type="number" step="0.01" class="pc" value="${p.cost_aud ?? ""}" style="width:80px"></td><td><input type="number" step="0.01" class="pw" value="${p.whole_aud ?? ""}" style="width:80px"></td>
+      <td><input type="number" class="pk" value="${p.whole_krw ?? ""}" style="width:90px"></td><td><input type="number" class="pr" value="${p.retail_krw ?? ""}" style="width:90px"></td>
+      <td>${uCalc("A1", +p.cost_aud, +p.whole_aud, +p.whole_krw)}</td><td>${uCalc("A2", +p.cost_aud, +p.whole_aud, +p.whole_krw)}</td><td>${uCalc("K1", +p.cost_aud, +p.whole_aud, +p.whole_krw)}</td><td><button class="danger pdel">빼기</button></td></tr>`).join("")
+      + (all.length > list.length ? `<tr><td colspan="11" class="muted">… ${all.length - list.length}개 더 있어요. 품번으로 검색해 주세요.</td></tr>` : "")
+      || `<tr><td colspan="11" class="muted">아직 단가표가 없어요. 위 '단가표 파일 올리기'로 넣어 주세요.</td></tr>`;
+    ptb.querySelectorAll("tr[data-s]").forEach((tr) => {
+      const key = { brand: tr.dataset.b, style: tr.dataset.s };
+      tr.querySelectorAll("input").forEach((i) => i.onchange = async () => {
+        const nv = (c) => tr.querySelector(c).value === "" ? null : +tr.querySelector(c).value;
+        const v = { cost_aud: nv(".pc"), whole_aud: nv(".pw"), whole_krw: nv(".pk"), retail_krw: nv(".pr"), updated_at: new Date().toISOString() };
+        const { error } = await sb.from("ugg_prices").update(v).match(key);
+        if (error) return toast("저장 실패: " + error.message);
+        Object.assign(uggPrices.find((p) => p.brand === key.brand && p.style === key.style), v); toast(`${key.style} 저장`); draw();
+      });
+      tr.querySelector(".pdel").onclick = async () => {
+        if (!confirm(`${key.style} 원가를 뺄까요? (앱에서 '단가 문의'로 보여요)`)) return;
+        const { error } = await sb.from("ugg_prices").delete().match(key);
+        if (error) return toast("실패: " + error.message);
+        uggPrices = uggPrices.filter((p) => !(p.brand === key.brand && p.style === key.style)); draw();
+      };
+    });
+  };
+  pq.oninput = draw; draw();
+  ub.querySelectorAll("[data-p]").forEach((b) => b.onclick = async () => {
+    const p = b.dataset.p;
+    if (p === "net") {
+      try {
+        const js = await (await fetch("https://open.er-api.com/v6/latest/AUD")).json();
+        const r = Math.round(Number(js.rates.KRW) * 100) / 100;
+        if (!(r > 300 && r < 3000)) throw new Error("이상한 값");
+        if (await uggCfgSave("fx", { rate: r, at: new Date().toISOString(), src: "open.er-api.com", manual: false })) toast(`환율 ${r}원 (자동으로 돌아감)`);
+      } catch (e) { return toast("인터넷 환율을 못 받았어요: " + e.message); }
+    }
+    if (p === "manual") {
+      const r = +fx_in.value; if (!(r > 300 && r < 3000)) return toast("환율을 바르게 넣어 주세요. 예) 869.35");
+      if (await uggCfgSave("fx", { rate: r, at: new Date().toISOString(), src: "관리자", manual: true })) toast(`환율 ${r}원으로 고정했어요.`);
+    }
+    if (p === "badd") { bands.insertAdjacentHTML("beforeend", `<tr><td><input type="number" class="bf" style="width:90px">원 이상</td><td><input type="number" class="bt" style="width:90px">원 미만</td><td>→ <input type="number" class="ba" style="width:90px">원으로 계산</td><td><button class="danger bdel">빼기</button></td></tr>`); bands.querySelectorAll(".bdel").forEach((x) => x.onclick = () => x.closest("tr").remove()); return; }
+    if (p === "bsave") {
+      const rows = [...bands.querySelectorAll("tr")].map((tr) => [+tr.querySelector(".bf").value, +tr.querySelector(".bt").value, +tr.querySelector(".ba").value]).filter((r) => r[0] && r[1] && r[2]);
+      if (rows.some(([f, t]) => f >= t)) return toast("'이상' 값이 '미만' 값보다 작아야 해요.");
+      rows.sort((a, b) => a[0] - b[0]);
+      if (await uggCfgSave("fx_bands", rows)) toast("구간표를 저장했어요.");
+    }
+    if (p === "psave") {
+      const v = { A1: +pg_a1.value || 0, A2: +pg_a2.value || 0 };
+      if (await uggCfgSave("price", v)) toast("등급 계산을 저장했어요.");
+    }
+    if (p === "paste" || p === "file") {
+      let text = paste.value;
+      if (p === "file") { const f = pfile.files[0]; if (!f) return toast("파일을 먼저 골라 주세요."); text = await f.text(); }
+      const BR = { "오즈웨어": "ozwear", ozwear: "ozwear", "에버어그": "everugg", everugg: "everugg", "오즈라나": "ozlana", ozlana: "ozlana" };
+      const rows = new Map(), bad = [];
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const c = line.split("\t").map((x) => x.trim());
+        const b0 = (c[0] || "").replace(/^﻿/, "");
+        if (b0 === "본사") continue;                       // 머리줄
+        const brand = BR[b0.toLowerCase()] || BR[b0], style = (c[1] || "").toUpperCase().replace(/\s+/g, "");
+        const num = (x) => { const n = parseFloat(String(x || "").replace(/[$,A-Za-z\s]/g, "")); return isFinite(n) && n > 0 ? n : null; };
+        const int = (x) => { const n = num(x); return n ? Math.round(n) : null; };
+        if (!brand || !style || !(num(c[3]) || num(c[4]) || num(c[5]))) { bad.push(line.slice(0, 40)); continue; }
+        rows.set(brand + "|" + style, { brand, style, name: c[2] || "", cost_aud: num(c[3]), whole_aud: num(c[4]), whole_krw: int(c[5]), retail_krw: int(c[6]),
+          weight: c[7] || "", heel: c[8] || "", material: c[9] || "", size: c[10] || "", updated_at: new Date().toISOString() });
+      }
+      const all = [...rows.values()];
+      if (!all.length) return toast("저장할 줄이 없어요. 칸 순서(본사·품번·이름·GST포함원가·도매가…)를 확인해 주세요.");
+      for (let i = 0; i < all.length; i += 300) {
+        const { error } = await sb.from("ugg_prices").upsert(all.slice(i, i + 300));
+        if (error) return toast(`저장 실패 (${i}번째부터): ` + error.message);
+      }
+      toast(`${all.length}개 저장${bad.length ? ` · 건너뜀 ${bad.length}줄 (본사·품번·가격 확인)` : ""}`);
+    }
+    uggPrice(ub);
+  });
+  bands.querySelectorAll(".bdel").forEach((x) => x.onclick = () => x.closest("tr").remove());
+}
+
+async function uggAct(u, x) {
+  let upd = null, msg = "";
+  const endOf = (v) => new Date(v + "T23:59:59+09:00").toISOString();
+  if (["30", "90", "365"].includes(x)) {
+    const base = u.status === "active" && u.expires_at ? Math.max(Date.now(), new Date(u.expires_at).getTime()) : Date.now();
+    upd = { expires_at: new Date(base + +x * day).toISOString() }; msg = `${x}일`;
+  } else if (x === "none") { upd = { expires_at: null }; msg = "기한 없음"; }
+  else if (x === "date") { const v = document.getElementById("u_dt").value; if (!v) return toast("날짜를 골라 주세요."); upd = { expires_at: endOf(v) }; msg = `${v}까지`; }
+  if (upd && u.status === "pending") { upd.status = "active"; upd.approved_at = new Date().toISOString(); msg = `승인 (${msg})`; }
+  if (x === "stop") { if (!confirm(`${u.name} 님의 앱 사용을 멈출까요? (바로 로그아웃돼요)`)) return; upd = { status: "suspended" }; msg = "정지"; }
+  if (x === "resume") { upd = { status: "active" }; msg = "다시 사용"; }
+  if (x.startsWith("g:")) { upd = { grade: x.slice(2) }; msg = `등급 ${x.slice(2) || "없음"}`; }
+  if (x === "save") {
+    const brands = [...document.querySelectorAll(".u_br:checked")].map((c) => c.value);
+    if (!brands.length) return toast("본사를 하나 이상 골라 주세요.");
+    upd = { name: u_name.value.trim() || u.name, owner: u_owner.value.trim(), phone: u_phone.value.trim(), address: u_addr.value.trim(), memo: u_memo.value.trim(), max_devices: Math.min(10, Math.max(1, +u_dev.value || 3)), brands };
+    msg = "정보 저장";
+  }
+  if (x === "devreset" || x === "pwreset") {
+    if (x === "devreset" && !confirm("로그인한 기기를 모두 로그아웃시킬까요? 사용자가 다시 로그인하면 돼요.")) return;
+    if (x === "pwreset" && !confirm(`비밀번호를 초기화할까요?\n사용자가 다음에 로그인할 때 넣는 비밀번호가 새 비밀번호가 돼요. (6자 이상)`)) return;
+    const r = x === "devreset" ? await sb.from("app_sessions").delete().eq("user_id", u.id) : await sb.from("ugg_users").update({ pw_hash: null }).eq("id", u.id);
+    if (r.error) return toast("실패: " + r.error.message);
+    toast(x === "devreset" ? "기기를 초기화했어요." : "비밀번호를 초기화했어요. 사용자에게 '새 비밀번호로 로그인'하라고 알려 주세요.");
+    await uggLoad(); return uggUsers(document.getElementById("ub"));
+  }
+  if (x === "guide") { await navigator.clipboard.writeText(uggGuide(u)); return toast("안내문을 복사했어요. 문자·카톡에 붙여 넣으세요."); }
+  if (x === "reject" || x === "del") {
+    if (x === "del") { const t = prompt(`⚠ ${u.name} 님을 완전히 삭제해요 (알림·기기 기록 모두). 되돌릴 수 없어요.\n아이디(${u.login_id})를 똑같이 입력하세요:`); if (t === null) return; if (t.trim() !== u.login_id) return toast("아이디가 달라서 삭제하지 않았어요."); }
+    else if (!confirm(`${u.name} 님의 가입 신청을 거절(삭제)할까요?`)) return;
+    const { error } = await sb.from("ugg_users").delete().eq("id", u.id);
+    if (error) return toast("실패: " + error.message);
+    uggSel = null; toast("삭제했어요."); await uggLoad(); uggBadge(); return uggUsers(document.getElementById("ub"));
+  }
+  if (!upd) return;
+  const { error } = await sb.from("ugg_users").update(upd).eq("id", u.id);
+  if (error) return toast("실패: " + error.message);
+  if (x === "stop") await sb.from("app_sessions").delete().eq("user_id", u.id);
+  toast(`${msg} 완료`);
+  await uggLoad(); uggBadge(); uggUsers(document.getElementById("ub"));
+  if (msg.startsWith("승인")) { const nu = uggRows.find((r) => r.id === u.id); if (nu && confirm("승인했어요. 사용자에게 보낼 안내문을 복사할까요?")) { await navigator.clipboard.writeText(uggGuide(nu)); toast("안내문을 복사했어요."); } }
+}
+
+async function uggNotice(ub) {
+  const { data: ns, error } = await sb.from("ugg_notices").select("*").order("created_at", { ascending: false });
+  if (error) { ub.innerHTML = `<div class="card">불러오기 실패: ${esc(error.message)}</div>`; return; }
+  ub.innerHTML = `<div class="card"><h2>📣 앱 공지 쓰기 (이벤트·긴급 안내)</h2>
+    <p class="muted" style="margin-top:-4px">앱 <b>맨 위 띠</b>에 보여요 (최근 3개). <b>휴대폰·PC 알림도 보내기</b>를 체크하면 알림 받기를 켠 모든 사용자 기기에 알림이 울려요.</p>
+    <div class="row" style="margin-bottom:10px"><label>종류<select id="nk"><option value="info">📢 공지</option><option value="event">🎉 이벤트</option><option value="urgent">🚨 긴급</option></select></label>
+      <label style="flex:1;min-width:240px">제목 *<input id="ntt" placeholder="예) 오즈웨어 신상 입고 이벤트 / 에버어그 재고 서버 점검 안내"></label></div>
+    <label>내용<textarea id="nb" rows="4" placeholder="자세한 내용 (줄바꿈 그대로 보여요)"></textarea></label>
+    <div class="row" style="margin:6px 0 12px;gap:16px">
+      <label style="flex-direction:row;gap:6px;color:var(--ink)"><input type="checkbox" id="npush" checked>휴대폰·PC 알림도 보내기</label>
+      <label style="flex-direction:row;gap:6px;color:var(--ink)"><input type="checkbox" id="npop">앱 열 때 창으로 띄우기 (긴급은 항상)</label>
+      <label style="flex-direction:row;gap:6px;color:var(--ink)"><input type="checkbox" id="nall">로그인 전 화면에도 보이기</label>
+      <button class="pri" id="ngo" style="margin-left:auto">공지 올리기</button></div></div>
+    <div class="card"><h2>올린 공지</h2><div class="scroll"><table><thead><tr><th>종류</th><th>제목</th><th class="hide-m">올린 날</th><th>상태</th><th>알림</th><th></th></tr></thead><tbody>
+    ${(ns || []).map((n) => `<tr><td>${NKIND[n.kind] || n.kind}</td><td><b>${esc(n.title)}</b><div class="muted">${esc((n.body || "").slice(0, 80))}</div></td><td class="hide-m">${ymd(n.created_at)}</td>
+      <td><span class="tag ${n.active ? "t-ok" : "t-bad"}">${n.active ? "보임" : "숨김"}</span></td>
+      <td>${n.pushed_at ? `<span class="muted">${ago(n.pushed_at)} 보냄</span>` : "-"}</td>
+      <td style="white-space:nowrap"><button data-p="${n.id}">📣 알림 ${n.pushed_at ? "다시 " : ""}보내기</button> <button data-n="${n.id}" data-v="${n.active ? 0 : 1}">${n.active ? "숨기기" : "보이기"}</button> <button class="danger" data-d="${n.id}">삭제</button></td></tr>`).join("")
+      || `<tr><td colspan="6" class="muted">공지 없음</td></tr>`}</tbody></table></div></div>`;
+  const push = async (id) => {
+    const { data: { session } } = await sb.auth.getSession();
+    const r = await fetch(C.SUPABASE_URL + "/functions/v1/uggapp", { method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + session.access_token }, body: JSON.stringify({ a: "admin_push", id }) });
+    const js = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(js.error || "알림 보내기 실패");
+    return js;
+  };
+  ngo.onclick = async () => {
+    const title = ntt.value.trim(); if (!title) return toast("제목을 넣어 주세요.");
+    ngo.disabled = true;
+    const { data: n, error } = await sb.from("ugg_notices").insert({ kind: nk.value, title, body: nb.value.trim(), popup: npop.checked || nk.value === "urgent", for_all: nall.checked }).select().single();
+    if (error) { ngo.disabled = false; return toast("실패: " + error.message); }
+    if (npush.checked) {
+      try { const r = await push(n.id); toast(`공지를 올리고 알림을 보냈어요 (사용자 ${r.users}명 · 기기 ${r.sent}대).`); }
+      catch (e) { toast("공지는 올렸지만 알림은 못 보냈어요: " + e.message); }
+    } else toast("공지를 올렸어요.");
+    uggNotice(ub);
+  };
+  ub.querySelectorAll("button[data-p]").forEach((b) => b.onclick = async () => {
+    if (!confirm("이 공지를 모든 사용자 휴대폰·PC에 알림으로 보낼까요?")) return;
+    b.disabled = true;
+    try { const r = await push(b.dataset.p); toast(`알림을 보냈어요 (사용자 ${r.users}명 · 기기 ${r.sent}대).`); } catch (e) { toast(e.message); }
+    uggNotice(ub);
+  });
+  ub.querySelectorAll("button[data-n]").forEach((b) => b.onclick = async () => { await sb.from("ugg_notices").update({ active: b.dataset.v === "1" }).eq("id", b.dataset.n); uggNotice(ub); });
+  ub.querySelectorAll("button[data-d]").forEach((b) => b.onclick = async () => { if (!confirm("이 공지를 지울까요?")) return; await sb.from("ugg_notices").delete().eq("id", b.dataset.d); uggNotice(ub); });
 }
 
 // ───────────────────────────── 앱 설치 (휴대폰·PC)
